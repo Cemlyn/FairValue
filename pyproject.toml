@@ -35,10 +35,7 @@ dev = [
 ]
 
 [tool.setuptools.packages]
-find = { include = ["fairvalue*"], exclude = ["data","scripts"] }
-
-[tool.setuptools.package-data]
-fairvalue = ["data/*.json"]
+find = { include = ["fairvalue*"], exclude = ["data"] }
 
 
 # Configuration for pytest

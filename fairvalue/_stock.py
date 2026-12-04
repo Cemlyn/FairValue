@@ -19,7 +19,6 @@ from fairvalue.constants import (
 )
 
 from fairvalue._exceptions import FairValueException
-from fairvalue.models.sec_ingestion import SECFilingsModel
 from fairvalue import utils
 
 
@@ -32,63 +31,30 @@ class Stock:
         cik: str | None = None,
         latest_shares_outstanding: int | None = None,
         entity_name: str | None = None,
-        historical_financials: Dict[str, Any] | None = None,
-        sec_filing: SECFilingsModel | None = None,
+        historical_financials: TickerFinancials | Dict[str, Any] | None = None,
     ):
         """
-        Initialize the Stock class with either SEC filing data or user-defined data.
+        Initialize the Stock class from financials you supply.
 
-        Args:
-            ticker_id (str, optional): Stock ticker symbol
-            exchange (str, optional): Stock exchange (NYSE, CBOE, or NASDAQ)
-            cik (str, optional): SEC Central Index Key
-            latest_shares_outstanding (int, optional): Most recent shares outstanding
-            entity_name (str, optional): Company name
-            historical_financials (Dict, optional): User-provided financial data
-            sec_filing (SECFilingsModel, optional): SEC filing data model
-        """
-        if sec_filing:
-            self._initialize_from_sec_filing(sec_filing)
-        else:
-            self._initialize_from_user_defined(
-                ticker_id=ticker_id,
-                exchange=exchange,
-                cik=cik,
-                entity_name=entity_name,
-                latest_shares_outstanding=latest_shares_outstanding,
-                historical_financials=historical_financials,
-            )
-
-        # Set shares outstanding after initialization
-        if latest_shares_outstanding is None:
-            self.latest_shares_outstanding = self.financials.shares_outstanding[-1]
-        else:
-            self.latest_shares_outstanding = latest_shares_outstanding
-
-    def _initialize_from_user_defined(
-        self,
-        ticker_id: str | None,
-        exchange: Literal["NYSE", "CBOE", "NASDAQ"] | None,
-        cik: str | None,
-        entity_name: str | None,
-        latest_shares_outstanding: int | None,
-        historical_financials: Dict[str, Any] | None,
-    ):
-        """Initialize stock attributes from user-defined data.
+        FairValue doesn't fetch or parse filings. The financials are taken as given,
+        and only checked to be usable: matching lengths, valid dates, and missing
+        values left as None rather than guessed.
 
         Args:
             ticker_id (str): Stock ticker symbol
-            exchange (str): Stock exchange
-            cik (str): SEC Central Index Key
-            entity_name (str): Company name
-            latest_shares_outstanding (int): Number of shares outstanding
-            historical_financials (Dict): User-provided financial data
+            exchange (str, optional): Stock exchange (NYSE, CBOE, or NASDAQ)
+            cik (str, optional): SEC Central Index Key
+            latest_shares_outstanding (int, optional): Most recent shares outstanding.
+                Defaults to the last value in historical_financials.
+            entity_name (str, optional): Company name
+            historical_financials (TickerFinancials or dict, optional): Annual
+                financials, as a TickerFinancials or the keyword arguments for one.
 
         Raises:
             FairValueException: If required data is missing
         """
         if ticker_id is None:
-            raise FairValueException("ticker_id must be provided if sec_filing is None")
+            raise FairValueException("ticker_id must be provided")
 
         self.ticker_id = ticker_id
         self.exchange = exchange
@@ -100,43 +66,18 @@ class Stock:
                 "latest_shares_outstanding or historical_financials cannot both be None"
             )
 
-        if historical_financials is not None:
-            self.financials = TickerFinancials(**historical_financials)
-        else:
-            # Create minimal TickerFinancials with just shares outstanding
+        if historical_financials is None:
+            # only a forecast can be valued
             self.financials = None
-
-    def _initialize_from_sec_filing(self, sec_filing: SECFilingsModel):
-        """Initialize stock attributes from SEC filing data.
-
-        Args:
-            sec_filing (SECFilingsModel): SEC filing data model
-        """
-        ticker_dict = dict(
-            zip(sec_filing.submissions.tickers, sec_filing.submissions.exchanges)
-        )
-        shortest_key = min(ticker_dict, key=len)
-        self.ticker_id = shortest_key
-        self.exchange = ticker_dict[shortest_key]
-        self.entity_name = sec_filing.companyfacts.entityName
-        self.cik = sec_filing.companyfacts.cik
-
-        if (
-            hasattr(sec_filing, "date_of_latest_filing")
-            and sec_filing.date_of_latest_filing is not None
-        ):
-            self.days_since_filing = (
-                datetime.datetime.now().date()
-                - datetime.datetime.strptime(
-                    sec_filing.date_of_latest_filing, DATE_FORMAT
-                ).date()
-            ).days
-            self.is_potentially_delisted = self.days_since_filing > 365
+        elif isinstance(historical_financials, TickerFinancials):
+            self.financials = historical_financials
         else:
-            self.date_of_latest_filing = None
-            self.is_potentially_delisted = None
+            self.financials = TickerFinancials(**historical_financials)
 
-        self.financials = sec_filing.to_annual_financials()
+        if latest_shares_outstanding is None:
+            self.latest_shares_outstanding = self.financials.shares_outstanding[-1]
+        else:
+            self.latest_shares_outstanding = latest_shares_outstanding
 
     def predict_fairvalue(
         self,
@@ -200,6 +141,13 @@ class Stock:
                 )
 
             fcf = latest_financials.free_cashflows[-1]
+
+            if fcf is None:
+                raise FairValueException(
+                    "Unable to calculate FairValue. Free cashflow is unknown for the year ending "
+                    f"'{latest_financials.year_end_dates[-1]}', capital expenditure is missing."
+                )
+
             g = growth_rate
 
             free_cashflows = []
@@ -316,6 +264,10 @@ def calc_historical_features(financials: TickerFinancials = None) -> dict:
     missing_dates = utils.check_for_missing_dates(financials.year_end_dates)
 
     if missing_dates:
+        return features
+
+    # gaps in free cashflows, e.g. from unreported capex, would skew the features
+    if any(fcf is None for fcf in financials.free_cashflows):
         return features
 
     # # Need at least 4 years of financials

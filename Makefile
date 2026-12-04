@@ -11,10 +11,6 @@ install: venv # Install dependencies
 	$(PIP) install --upgrade pip
 	$(PIP) install -r $(REQS)
 
-.PHONY: process-data
-process-data: # Process the data
-	$(PYTHON) scripts/ingest_filings.py
-
 .PHONY: unit-test
 unit-test: # run unit tests
 	pytest tests/unit

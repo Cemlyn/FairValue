@@ -319,3 +319,18 @@ def test_forecast_ticker_terminal_growth_gt_discount():
             terminal_growth=0.05,
             shares_outstanding=1000,
         )
+
+
+def test_ticker_financials_missing_capex_gives_missing_fcf():
+    """
+    A year with no reported capex has an unknown free cashflow, rather than
+    one equal to the operating cashflow.
+    """
+    financials = TickerFinancials(
+        year_end_dates=["2018-01-01", "2019-01-01", "2020-01-01"],
+        operating_cashflows=[100.0, 110.0, 120.0],
+        capital_expenditures=[10.0, None, 20.0],
+        shares_outstanding=[10, 10, 10],
+    )
+
+    assert financials.free_cashflows == [90.0, None, 100.0]
