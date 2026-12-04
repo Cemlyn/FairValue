@@ -1,50 +1,7 @@
 import pytest
 
 from fairvalue import Stock
-from fairvalue.models.sec_ingestion import SECFilings
-from fairvalue.models.financials import ForecastTickerFinancials
-
-
-# =============================================================================
-# SEC Filing Initialization Tests
-# =============================================================================
-
-
-@pytest.mark.parametrize("company", ["AAPL", "NVDA"])
-def test_stock_initialization_with_sec_filing(company, sec_data):
-    """
-    Test that no errors are raised when initialising a stock with an SECFilings arg
-    and correct financials are extracted from the SECFilings object.
-    """
-    sec_filling = SECFilings(
-        companyfacts=sec_data["company_facts"], submissions=sec_data["submissions"]
-    )
-    stock = Stock(sec_filing=sec_filling)
-
-    assert stock.ticker_id == company
-    assert stock.cik == sec_filling.companyfacts.cik
-    assert stock.entity_name == sec_filling.companyfacts.entityName
-
-    reconciliation_file = sec_data["reconciliation-file"]
-
-    assert (
-        stock.financials.capital_expenditures
-        == reconciliation_file["capital_expenditures"]
-    )
-    assert (
-        stock.financials.shares_outstanding == reconciliation_file["shares_outstanding"]
-    )
-    assert stock.financials.year_end_dates == reconciliation_file["year_end_dates"]
-    assert (
-        stock.financials.operating_cashflows == reconciliation_file["net_ops_cashflows"]
-    )
-    assert stock.financials.free_cashflows == reconciliation_file["free_cashflows"]
-
-    result = stock.predict_fairvalue()
-
-    assert isinstance(result, dict)
-    assert "intrinsic_value" in result
-    assert isinstance(result["intrinsic_value"], float)
+from fairvalue.models.financials import ForecastTickerFinancials, TickerFinancials
 
 
 # =============================================================================
@@ -81,6 +38,26 @@ def test_stock_initialization_with_user_financials():
     assert stock.financials.year_end_dates == ["2020-01-01"]
     assert stock.financials.operating_cashflows == [10]
     assert stock.financials.free_cashflows == [-3]
+
+
+def test_stock_initialization_with_ticker_financials():
+    """
+    A TickerFinancials can be passed directly, e.g. one built by a data project,
+    and is used as given.
+    """
+    financials = TickerFinancials(
+        year_end_dates=["2020-12-31", "2021-12-31"],
+        operating_cashflows=[10.0, 12.0],
+        capital_expenditures=[1.0, None],
+        capital_expenditure_sources=["PaymentsToAcquirePropertyPlantAndEquipment", None],
+        shares_outstanding=[100, 100],
+    )
+
+    stock = Stock(ticker_id="TEST", historical_financials=financials)
+
+    assert stock.financials is financials
+    assert stock.financials.free_cashflows == [9.0, None]
+    assert stock.latest_shares_outstanding == 100
 
 
 def test_stock_initialization_with_user_financials_fcf_only():

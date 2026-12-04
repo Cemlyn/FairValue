@@ -26,13 +26,19 @@ class TickerFinancials(BaseModel):
     operating_cashflows: Optional[List[float]] = Field(
         None, description="Historic cashflows. Must be floats."
     )
-    capital_expenditures: Optional[List[NonNegFloat]] = Field(
-        None, description="Historic capex. Must be non-negative floats."
+    capital_expenditures: Optional[List[Optional[NonNegFloat]]] = Field(
+        None,
+        description="Historic capex. Must be non-negative floats, None where not reported.",
     )
 
-    free_cashflows: Optional[List[float]] = Field(
+    capital_expenditure_sources: Optional[List[Optional[str]]] = Field(
         None,
-        description="Optional. Can be calculated from capex and cashflows",
+        description="Optional. Where each capex value came from, e.g. the XBRL tag. Kept for reference, not used in the valuation.",
+    )
+
+    free_cashflows: Optional[List[Optional[float]]] = Field(
+        None,
+        description="Optional. Can be calculated from capex and cashflows. None where unknown.",
     )
 
     year_end_dates: List[str] = Field(
@@ -62,12 +68,15 @@ class TickerFinancials(BaseModel):
         required_fields = [
             "operating_cashflows",
             "capital_expenditures",
+            "capital_expenditure_sources",
             "year_end_dates",
             "shares_outstanding",
         ]
 
         lengths = {
-            field: len(model[field]) for field in required_fields if field in model
+            field: len(model[field])
+            for field in required_fields
+            if model.get(field) is not None
         }
         if len(set(lengths.values())) != 1:
             raise ValueError(
@@ -95,8 +104,10 @@ class TickerFinancials(BaseModel):
 
             free_cashflows = []
             for ops_cashflow, capex in zip(operating_cashflows, capital_expenditures):
-                fcf = ops_cashflow - capex
-                free_cashflows.append(fcf)
+                if ops_cashflow is None or capex is None:
+                    free_cashflows.append(None)
+                else:
+                    free_cashflows.append(ops_cashflow - capex)
 
             model.free_cashflows = free_cashflows
 
@@ -241,6 +252,11 @@ def fetch_latest_financials(
 
     if financials.capital_expenditures:
         kwargs["capital_expenditures"] = financials.capital_expenditures[:n]
+
+    if financials.capital_expenditure_sources:
+        kwargs["capital_expenditure_sources"] = financials.capital_expenditure_sources[
+            :n
+        ]
 
     if financials.operating_cashflows:
         kwargs["operating_cashflows"] = financials.operating_cashflows[:n]

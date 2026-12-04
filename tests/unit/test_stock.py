@@ -2,8 +2,7 @@ import pytest
 from typing import get_type_hints, Union, Literal, Dict, Any
 
 from fairvalue import Stock
-from fairvalue.models.sec_ingestion import SECFilingsModel
-from fairvalue.models.financials import ForecastTickerFinancials
+from fairvalue.models.financials import ForecastTickerFinancials, TickerFinancials
 from fairvalue._exceptions import FairValueException
 
 
@@ -14,7 +13,7 @@ def test_stock_invalid_initialization_no_ticker():
     """
     with pytest.raises(
         FairValueException,
-        match="ticker_id must be provided if sec_filing is None",
+        match="ticker_id must be provided",
     ):
 
         historical_finances = {
@@ -71,11 +70,8 @@ def test_stock_init_type_hints():
     ), "latest_shares_outstanding should be int or None"
     assert hints["entity_name"] == Union[str, None], "entity_name should be str or None"
     assert (
-        hints["historical_financials"] == Union[Dict[str, Any], None]
-    ), "historical_financials should be a dict or None"
-    assert (
-        hints["sec_filing"] == Union[SECFilingsModel, None]
-    ), "sec_filing should be SECFilingsModel or None"
+        hints["historical_financials"] == Union[TickerFinancials, Dict[str, Any], None]
+    ), "historical_financials should be TickerFinancials, a dict or None"
 
 
 def test_stock_predict_fairvalue_type_hints():
@@ -131,3 +127,46 @@ def test_predict_fairvalue_flat_perpetuity(number_of_years):
 
     assert result["company_value"] == pytest.approx(1000.0)
     assert result["intrinsic_value"] == pytest.approx(100.0)
+
+
+def _stock_with_missing_capex(capital_expenditures):
+    return Stock(
+        ticker_id="TEST",
+        historical_financials={
+            "year_end_dates": [
+                "2017-12-31",
+                "2018-12-31",
+                "2019-12-31",
+                "2020-12-31",
+            ],
+            "operating_cashflows": [100.0, 110.0, 120.0, 130.0],
+            "capital_expenditures": capital_expenditures,
+            "shares_outstanding": [10, 10, 10, 10],
+        },
+    )
+
+
+def test_predict_fairvalue_latest_fcf_missing():
+    """
+    The latest year's capex is missing, so the valuation can't be made rather
+    than treating the capex as zero.
+    """
+    stock = _stock_with_missing_capex([10.0, 10.0, 10.0, None])
+
+    with pytest.raises(FairValueException, match="Free cashflow is unknown"):
+        stock.predict_fairvalue(forecast_date="2021-06-01")
+
+
+def test_predict_fairvalue_earlier_fcf_missing():
+    """
+    A gap in earlier years doesn't block the valuation, but historical features
+    based on the full series are skipped.
+    """
+    stock = _stock_with_missing_capex([10.0, None, 10.0, 10.0])
+
+    result = stock.predict_fairvalue(
+        discounting_rate=0.1, forecast_date="2021-06-01", historical_features=True
+    )
+
+    assert result["starting_fcf"] == pytest.approx(120.0)
+    assert "fcf_autocorrelation" not in result
